@@ -42,17 +42,34 @@ AQ_VARS = {"us_aqi": "us_aqi", "pm2_5": "pm2_5", "pm10": "pm10", "ozone": "ozone
 PRIORITY = ["open_meteo", "openweather", "aqicn"]
 
 
-def _get(url, params, tries=3):
-    """GET with retries and exponential backoff (1 s, 2 s)."""
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
+def _wait_seconds(r, attempt):
+    """How long to wait before retrying: the server's Retry-After header if present, else 10, 20, 40, 80 s."""
+    try:
+        return min(float(r.headers.get("Retry-After")), 120.0)
+    except (TypeError, ValueError):
+        return float(min(10 * 2 ** attempt, 120))
+
+
+def _get(url, params, tries=5):
+    """GET with retries. HTTP 429 (rate limit: common on the shared IPs of GitHub runners) and 5xx errors
+    are retried with growing waits; other errors (e.g. 400) fail immediately."""
     for i in range(tries):
         try:
             r = requests.get(url, params=params, timeout=30)
+            if r.status_code in RETRY_STATUS and i < tries - 1:
+                wait = _wait_seconds(r, i)
+                print(f"HTTP {r.status_code} from {url.split('?')[0]}, retry {i + 1}/{tries - 1} in {wait:.0f} s")
+                time.sleep(wait)
+                continue
             r.raise_for_status()
             return r.json()
-        except Exception:
+        except (requests.ConnectionError, requests.Timeout):
             if i == tries - 1:
                 raise
-            time.sleep(2 ** i)
+            time.sleep(2 ** i * 2)
 
 
 def _hourly(url, params, mapping):

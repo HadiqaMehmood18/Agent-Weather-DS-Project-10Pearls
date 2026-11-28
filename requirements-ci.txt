@@ -1,0 +1,8 @@
+pandas>=2.1
+numpy
+requests
+pyarrow
+joblib
+matplotlib
+statsmodels
+pytest
