@@ -2,7 +2,7 @@ name: hourly-ingestion
 
 on:
   schedule:
-    - cron: "7 * * * *"            # every hour at minute 7 (GitHub may start it a few minutes late)
+    - cron: "23 * * * *"           # every hour at minute 23 (avoid the busy :00 / :05 / :07 slots)            # every hour at minute 7 (GitHub may start it a few minutes late)
   workflow_dispatch:                # manual run from the Actions tab
   push:
     branches: ["feature/**"]        # lets you test the workflow from a feature branch
@@ -41,7 +41,14 @@ jobs:
           fi
 
       - name: Fetch, fuse, impute, build features and write to Hopsworks
-        run: python -m src.ingest
+        run: |
+          sleep $((RANDOM % 60))
+          for attempt in 1 2 3; do
+            python -m src.ingest && exit 0
+            echo "attempt $attempt failed, waiting 120 s"
+            sleep 120
+          done
+          exit 1
         env:
           HOPSWORKS_API_KEY: ${{ secrets.HOPSWORKS_API_KEY }}
           HOPSWORKS_PROJECT: ${{ vars.HOPSWORKS_PROJECT }}
