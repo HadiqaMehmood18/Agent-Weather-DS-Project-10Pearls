@@ -42,14 +42,22 @@ AQI_NAMES = ["Good", "Moderate", "Unhealthy (sensitive)", "Unhealthy", "Very unh
 INK, BLUE, GREY = "#12324A", "#2F7FB8", "#9DB4C8"
 
 
-def load_data():
+OBS_COLS = list(METRICS) + POLLUTANTS + ["wind_dir"]
+
+
+def load_data(keep_imputed=False):
+    """Hourly features indexed by time. By default every observation of an hour that had imputed fields is
+    blanked (NaN), so the statistics describe real observations only and a long outage is not drawn as data."""
     store = get_store()
     print(f"reading from {type(store).__name__}")
     df = store.read("weather_features")
     if df.empty:
         raise SystemExit("weather_features is empty: run the backfill first (python -m src.ingest --start 2026-05-01)")
     df["ts"] = to_naive_utc(df["ts"])
-    return df.drop_duplicates("ts").sort_values("ts").set_index("ts")
+    df = df.drop_duplicates("ts").sort_values("ts").set_index("ts")
+    if not keep_imputed:
+        df.loc[df["n_imputed"] > 0, OBS_COLS] = np.nan
+    return df
 
 
 # ------------------------------------------------------------------ statistics
@@ -91,6 +99,10 @@ def metric_figure(df, col, path):
     ax[0].plot(s.index, s, lw=0.4, color=GREY)
     ax[0].plot(s.rolling(24 * 7, min_periods=24).mean(), lw=1.6, color=INK, label="7-day mean")
     ax[0].set(title=f"{label}: hourly series", ylabel=unit)
+    imputed = (df["n_imputed"] > 0).to_numpy()
+    if imputed.any():                                     # red band = hours with imputed values
+        ax[0].fill_between(s.index, 0, 1, where=imputed, transform=ax[0].get_xaxis_transform(),
+                           color="red", alpha=0.12, label="imputed hours")
     locator = mdates.AutoDateLocator(maxticks=7)
     ax[0].xaxis.set_major_locator(locator)
     ax[0].xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator))
@@ -103,11 +115,16 @@ def metric_figure(df, col, path):
     ax[2].plot(g.mean().index, g.mean(), marker="o", color=INK)
     ax[2].fill_between(g.mean().index, g.quantile(0.25), g.quantile(0.75), alpha=0.25, color=BLUE)
     ax[2].set(title="Mean by hour of day (UTC), IQR band", xlabel="hour", ylabel=unit)
-    months = sorted(s.index.month.unique())
-    ax[3].boxplot([s[s.index.month == m].dropna() for m in months], showfliers=False)
+    months = sorted(s.dropna().index.month.unique())
+    if col == "precip_mm":                                # almost all zeros: a box plot would be empty
+        wet = [100 * float((s[s.index.month == m].dropna() >= 0.1).mean()) for m in months]
+        ax[3].bar(range(1, len(months) + 1), wet, color=BLUE)
+        ax[3].set(title="Share of wet hours (>= 0.1 mm) by month", xlabel="month", ylabel="% of hours")
+    else:
+        ax[3].boxplot([s[s.index.month == m].dropna() for m in months], showfliers=False)
+        ax[3].set(title="By month (no outliers drawn)", xlabel="month", ylabel=unit)
     ax[3].set_xticks(range(1, len(months) + 1))
     ax[3].set_xticklabels(months)
-    ax[3].set(title="By month (no outliers drawn)", xlabel="month", ylabel=unit)
     lags = range(1, 73)
     ax[4].bar(list(lags), [s.autocorr(k) for k in lags], color=BLUE)
     ax[4].axvline(24, color="red", lw=0.8, ls="--")
@@ -230,11 +247,11 @@ def facts_markdown(df, summary, corr):
 
 
 # ------------------------------------------------------------------ main
-def run(out_dir=None):
+def run(out_dir=None, keep_imputed=False):
     root = Path(out_dir) if out_dir else C.ROOT / "reports"
     figs = root / "figures"
     figs.mkdir(parents=True, exist_ok=True)
-    df = load_data()
+    df = load_data(keep_imputed)
     rows = []
     for col in METRICS:
         rows.append(describe(df, col))
@@ -255,4 +272,6 @@ def run(out_dir=None):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Exploratory data analysis of the feature store data.")
     ap.add_argument("--out", help="output folder (default: reports/)")
-    run(ap.parse_args().out)
+    ap.add_argument("--keep-imputed", action="store_true", help="include hours with imputed values in the statistics")
+    a = ap.parse_args()
+    run(a.out, a.keep_imputed)

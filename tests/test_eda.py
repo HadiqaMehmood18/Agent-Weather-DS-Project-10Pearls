@@ -43,3 +43,17 @@ def test_eda_writes_figures_summary_and_facts(tmp_path):
 def test_eda_stops_with_a_clear_message_when_the_store_is_empty(tmp_path):
     with pytest.raises(SystemExit, match="run the backfill first"):
         eda.run(tmp_path)
+
+
+def test_imputed_hours_are_excluded_from_the_statistics_by_default(tmp_path):
+    df = _frame()
+    df["n_imputed"] = 0
+    df.loc[100:299, "n_imputed"] = 1
+    df.loc[100:299, "us_aqi"] = 999.0                      # a fake plateau, like a long outage filled with a constant
+    get_store().write("weather_features", df, pk=["ts"])
+    eda.run(tmp_path / "clean")
+    eda.run(tmp_path / "all", keep_imputed=True)
+    clean = pd.read_csv(tmp_path / "clean" / "eda_summary.csv").set_index("metric")
+    everything = pd.read_csv(tmp_path / "all" / "eda_summary.csv").set_index("metric")
+    assert clean.loc["us_aqi", "max"] < 999 and everything.loc["us_aqi", "max"] == 999
+    assert clean.loc["us_aqi", "n"] == len(df) - 200
