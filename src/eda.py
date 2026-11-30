@@ -200,6 +200,9 @@ def missingness_figure(df, path):
     fig, ax = plt.subplots(figsize=(8, 4))
     ax.bar([str(p) for p in share.index], share.to_numpy(), color=BLUE)
     ax.set(title="Share of hours with at least one imputed field, by month", ylabel="% of hours")
+    ax.set_ylim(0, max(5.0, float(share.max()) * 1.2))
+    if share.max() == 0:
+        ax.text(0.5, 0.5, "no imputed hours", transform=ax.transAxes, ha="center", va="center", fontsize=12)
     ax.tick_params(axis="x", rotation=45)
     fig.tight_layout()
     fig.savefig(path, dpi=110, bbox_inches="tight")
