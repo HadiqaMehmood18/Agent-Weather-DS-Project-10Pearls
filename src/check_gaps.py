@@ -32,9 +32,11 @@ def main():
     ap = argparse.ArgumentParser(description="Show gaps returned by each API.")
     ap.add_argument("--start", required=True, help="YYYY-MM-DD")
     ap.add_argument("--end", required=True, help="YYYY-MM-DD")
+    ap.add_argument("--cut-days", type=int, default=ingest.ARCHIVE_DELAY_DAYS,
+                    help="use the ERA5 archive for dates older than this many days (default: same as the pipeline)")
     a = ap.parse_args()
     start, end = pd.Timestamp(a.start).date(), pd.Timestamp(a.end).date()
-    cut = pd.Timestamp.now("UTC").date() - timedelta(days=88)       # same split as fetch_open_meteo
+    cut = pd.Timestamp.now("UTC").date() - timedelta(days=a.cut_days)
     base = {"latitude": C.LAT, "longitude": C.LON, "timezone": "UTC"}
 
     def weather(url, s, e, extra=None):
