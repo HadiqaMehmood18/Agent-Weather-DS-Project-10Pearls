@@ -79,12 +79,14 @@ def _hourly(url, params, mapping):
         df[v] = pd.to_numeric(pd.Series(h.get(k, [None] * len(df))), errors="coerce")
     return df
 
+ARCHIVE_DELAY_DAYS = 7      # ERA5 archive is used for dates older than this; the forecast API only for the last week
+
 
 def fetch_open_meteo(start, end):
-    """Hourly weather + air quality for [start, end] (dates, UTC). Old dates come from the archive
-    API (ERA5 reanalysis), the last ~88 days from the forecast API (model analysis)."""
+    """Hourly weather + air quality for [start, end] (dates, UTC). Dates older than ARCHIVE_DELAY_DAYS come from the
+    archive API (ERA5 reanalysis, complete); the last week comes from the forecast API (model analysis)."""
     today = pd.Timestamp.now("UTC").date()
-    cut = today - timedelta(days=88)
+    cut = today - timedelta(days=ARCHIVE_DELAY_DAYS)
     base = {"latitude": C.LAT, "longitude": C.LON, "timezone": "UTC"}
     parts = []
     if start <= cut:
