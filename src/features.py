@@ -19,7 +19,7 @@ KEY = ["us_aqi", "pm2_5", "temperature", "humidity", "precip_mm", "wind_speed",
        "wind_sin", "wind_cos", "uv_index", "rain_flag"]
 RAIN_MM = 0.1                       # hourly precipitation at or above this counts as rain
 WARMUP = 30                         # rows dropped: the longest look-back is 24 h
-EXCLUDE = {"ts", "wind_dir", "n_imputed"}   # kept in the store, but not used as model inputs
+EXCLUDE = {"ts", "wind_dir", "n_imputed", "usable"}   # kept in the store / dataset, but not used as model inputs
 
 
 def add_wind_components(df):
