@@ -6,10 +6,10 @@ Forecasts AQI, temperature, precipitation (+ rain probability), humidity, UV ind
 Weather Report, Drift), automated by GitHub Actions and shown on a Streamlit dashboard.
 
 ## Status
-- [ ] Week 1: data & feature pipeline
-- [ ] Week 2: training & model registry
-- [ ] Week 3: agents & logging
-- [ ] Week 4: dashboard & report
+- [] Week 1: data & feature pipeline
+- [] Week 2: training & model registry
+- [] Week 3: agents & logging
+- [] Week 4: dashboard & report
 
 ## Stack
 Python, Open-Meteo / OpenWeather / AQICN, Hopsworks, scikit-learn, statsmodels, PyTorch,
