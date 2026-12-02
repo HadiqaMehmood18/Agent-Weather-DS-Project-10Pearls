@@ -1,0 +1,5 @@
+**Split.** 5,150 hourly rows, 5,126 usable origins. Train: 3,588 origins (2026-05-02 06:00 to 2026-09-28 17:00), validation: 745 origins (2026-09-29 18:00 to 2026-10-30 18:00), test: 745 origins (2026-10-31 19:00 to 2026-12-01 19:00), separated by 24 h gaps. The periods cover different seasons: monsoon and post-monsoon, so the test checks robustness to seasonal change.
+
+**Baseline.** The naive 24 h forecast (the value from 24 h before the target time) scores strongly on UV (test R² = 0.996) and temperature (test R² = 0.939, RMSE = 1.102). It is weaker on AQI (test R² = 0.189), wind speed (test R² = -0.009), and rain (precipitation R² = -0.177, rain flag R² = -0.350). This provides a benchmark for evaluating improvements by the models.
+
+**Why R² is negative for rain.** The naive forecast of an intermittent series is wrong twice (it forecasts rain that does not come and misses rain that does), so its error is larger than predicting the mean.
