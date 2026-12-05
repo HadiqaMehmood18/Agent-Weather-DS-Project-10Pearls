@@ -5,4 +5,5 @@ pyarrow
 joblib
 matplotlib
 statsmodels
+scikit-learn
 pytest
