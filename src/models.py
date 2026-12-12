@@ -5,11 +5,15 @@ import warnings
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import Ridge, RidgeCV
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from . import config as C
+
+# harmless: scikit-learn's forest prints this once per tree batch with some joblib versions
+warnings.filterwarnings("ignore", message=r".*sklearn\.utils\.parallel\.delayed.*", category=UserWarning)
 
 # physically possible range of every target; predictions are clipped to it
 LO_HI = {"us_aqi": (0, 500), "temperature": (-60, 60), "precip_mm": (0, 500), "rain_flag": (0, 1),
@@ -39,18 +43,28 @@ class NaiveModel:
 class SkModel:
     """Classical machine learning: Ridge regression or Random Forest on the engineered features.
     The imputer and scaler live inside the pipeline, so they are fitted on the training rows only.
-    delta=True predicts the CHANGE over 24 h (target minus the current value) and adds it back: a tree model
-    cannot predict levels outside the range it was trained on (e.g. a cooler season), but it can predict changes."""
 
-    def __init__(self, kind, target, feats, delta=False, n_estimators=200):
-        self.kind, self.target, self.feats, self.delta, self.n_estimators = kind, target, list(feats), delta, n_estimators
+    delta=True predicts the CHANGE over 24 h (target minus the current value) and adds it back. Two reasons:
+    a model of levels drifts towards the average of the training season (a failure that showed up as soon as the
+    test period was in a different season), and a model of changes starts from the persistence forecast and only
+    has to learn the correction. Because the change is mostly noise, the delta models are strongly regularised:
+    Ridge chooses its penalty by time-series cross-validation inside the training period, and the forest needs
+    `leaf` samples per leaf, so both shrink towards "no change" when there is little signal."""
+
+    def __init__(self, kind, target, feats, delta=False, n_estimators=200, leaf=3):
+        self.kind, self.target, self.feats, self.delta = kind, target, list(feats), delta
+        self.n_estimators, self.leaf = n_estimators, leaf
         self.name = kind + ("_delta" if delta else "")
 
     def _pipeline(self):
         if self.kind == "ridge":
-            return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), Ridge(alpha=10.0))
+            if self.delta:
+                ridge = RidgeCV(alphas=(1, 10, 100, 1000, 10000, 100000), cv=TimeSeriesSplit(n_splits=4))
+            else:
+                ridge = Ridge(alpha=10.0)
+            return make_pipeline(SimpleImputer(strategy="median"), StandardScaler(), ridge)
         return make_pipeline(SimpleImputer(strategy="median"), RandomForestRegressor(
-            n_estimators=self.n_estimators, min_samples_leaf=3, max_features=0.5, n_jobs=-1, random_state=42))
+            n_estimators=self.n_estimators, min_samples_leaf=self.leaf, max_features=0.5, n_jobs=-1, random_state=42))
 
     def fit(self, df, idx):
         d = df.iloc[idx]

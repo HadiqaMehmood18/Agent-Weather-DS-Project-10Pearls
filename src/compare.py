@@ -32,8 +32,9 @@ def model_factories(feats):
     """name -> function(target) returning an unfitted model."""
     return {
         "ridge": lambda t: SkModel("ridge", t, feats),
+        "ridge_delta": lambda t: SkModel("ridge", t, feats, delta=True),
         "random_forest": lambda t: SkModel("random_forest", t, feats),
-        "random_forest_delta": lambda t: SkModel("random_forest", t, feats, delta=True),
+        "random_forest_delta": lambda t: SkModel("random_forest", t, feats, delta=True, leaf=40),
         "sarimax": lambda t: SarimaxModel(t),
     }
 

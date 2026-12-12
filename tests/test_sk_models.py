@@ -83,3 +83,41 @@ def test_compare_returns_every_model_target_and_split_with_skill():
     assert np.allclose(naive["skill_vs_naive"].dropna(), 0.0)
     r = table[(table["model"] == "ridge") & (table["target"] == "temperature") & (table["split"] == "val")]
     assert r["skill_vs_naive"].iloc[0] > 0.5
+
+
+def _noise_change_dataset(n=1600, seed=3):
+    """temperature 24 h ahead = temperature now + pure noise: nothing to learn, persistence is the best forecast."""
+    rng = np.random.default_rng(seed)
+    df = pd.DataFrame({"ts": pd.date_range("2026-05-01", periods=n, freq="h")})
+    for t in C.TARGETS:
+        df[t] = rng.normal(size=n)
+    temp = rng.normal(20, 3, n)
+    for i in range(24, n):
+        temp[i] = temp[i - 24] + rng.normal(0, 1)
+    df["temperature"] = temp
+    df["x1"], df["x2"] = rng.normal(size=n), rng.normal(size=n)
+    df["n_imputed"] = 0
+    return mark_usable(add_targets(df))
+
+
+def test_delta_models_shrink_towards_persistence_when_there_is_nothing_to_learn():
+    df = _noise_change_dataset()
+    s = time_split(df)
+    feats = feature_columns(df)
+    y = df["y_temperature"].to_numpy()[s["test"]]
+    naive = scores(y, NaiveModel("temperature").predict(df, s["test"]))["rmse"]
+    ridge = SkModel("ridge", "temperature", feats, delta=True).fit(df, s["train"])
+    forest = SkModel("random_forest", "temperature", feats, delta=True, leaf=40, n_estimators=60).fit(df, s["train"])
+    assert scores(y, ridge.predict(df, s["test"]))["rmse"] < 1.05 * naive
+    assert scores(y, forest.predict(df, s["test"]))["rmse"] < 1.10 * naive
+    assert ridge.pipe.named_steps["ridgecv"].alpha_ >= 1000            # the cross-validation chose a heavy penalty
+
+
+def test_ridge_delta_still_learns_a_real_change():
+    df = _dataset()
+    s = time_split(df)
+    feats = feature_columns(df)
+    m = SkModel("ridge", "temperature", feats, delta=True).fit(df, s["train"])
+    y = df["y_temperature"].to_numpy()[s["val"]]
+    naive = scores(y, NaiveModel("temperature").predict(df, s["val"]))["rmse"]
+    assert scores(y, m.predict(df, s["val"]))["rmse"] < 0.3 * naive
