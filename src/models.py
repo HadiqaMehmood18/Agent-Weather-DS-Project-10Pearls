@@ -1,11 +1,15 @@
 """Models. Every model has fit(df, idx) and predict(df, idx): df is the full hourly frame (with y_* targets for
 training) and idx are integer row positions, i.e. the forecast origins. Predicting from origin i uses only rows <= i."""
+import warnings
+
 import numpy as np
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+
+from . import config as C
 
 # physically possible range of every target; predictions are clipped to it
 LO_HI = {"us_aqi": (0, 500), "temperature": (-60, 60), "precip_mm": (0, 500), "rain_flag": (0, 1),
@@ -62,3 +66,51 @@ class SkModel:
         if self.delta:
             p = p + d[self.target].to_numpy(float)
         return clip(self.target, p)
+
+
+class SarimaxModel:
+    """Statistical family: SARIMAX(1,0,1)x(1,0,0,24), i.e. an ARMA model with a daily seasonal term, per target.
+    The parameters are fitted once on the last `fit_window` hours of the training period. To forecast from an
+    origin, the Kalman filter is run over the last `window` observations with those fixed parameters (no
+    refit) and the value 24 steps ahead is taken. A degenerate series (e.g. no rain at all) falls back to
+    persistence."""
+    name = "sarimax"
+    ORDER, SEASONAL = (1, 0, 1), (1, 0, 0, 24)
+
+    def __init__(self, target, window=192, fit_window=504):
+        self.target, self.window, self.fit_window, self.params = target, window, fit_window, None
+
+    def _model(self, y):
+        from statsmodels.tsa.statespace.sarimax import SARIMAX
+        return SARIMAX(y, order=self.ORDER, seasonal_order=self.SEASONAL, trend="c",
+                       enforce_stationarity=False, enforce_invertibility=False)
+
+    def fit(self, df, idx):
+        end = int(np.max(idx))
+        y = df[self.target].to_numpy(float)[max(0, end - self.fit_window + 1): end + 1]
+        y = y[~np.isnan(y)]
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                params = np.asarray(self._model(y).fit(disp=False, maxiter=100).params)
+            self.params = params if np.all(np.isfinite(params)) else None
+        except Exception:
+            self.params = None
+        return self
+
+    def predict(self, df, idx):
+        series = df[self.target].to_numpy(float)
+        out = []
+        for i in idx:
+            w = series[max(0, i - self.window + 1): i + 1]
+            last = w[-1] if len(w) else np.nan
+            if self.params is None or len(w) < 60 or np.isnan(w).any():
+                out.append(last)                                   # persistence fallback
+                continue
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    out.append(self._model(w).filter(self.params).forecast(C.HORIZON)[-1])
+            except Exception:
+                out.append(last)
+        return clip(self.target, np.asarray(out, float))

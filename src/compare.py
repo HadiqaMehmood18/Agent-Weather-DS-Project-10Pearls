@@ -16,7 +16,7 @@ from . import config as C
 from .dataset import build_dataset
 from .evaluate import score_models, split_summary, time_split
 from .features import feature_columns
-from .models import NaiveModel, SkModel
+from .models import NaiveModel, SarimaxModel, SkModel
 
 EVAL_STRIDE = 3
 # With only seven months of data, calendar features can do nothing but recognise the training months;
@@ -34,6 +34,7 @@ def model_factories(feats):
         "ridge": lambda t: SkModel("ridge", t, feats),
         "random_forest": lambda t: SkModel("random_forest", t, feats),
         "random_forest_delta": lambda t: SkModel("random_forest", t, feats, delta=True),
+        "sarimax": lambda t: SarimaxModel(t),
     }
 
 
