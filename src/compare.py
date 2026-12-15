@@ -16,26 +16,33 @@ from . import config as C
 from .dataset import build_dataset
 from .evaluate import score_models, split_summary, time_split
 from .features import feature_columns
-from .models import NaiveModel, SarimaxModel, SkModel
+from .models import LSTMModel, NaiveModel, SarimaxModel, SkModel
 
 EVAL_STRIDE = 3
 # With only seven months of data, calendar features can do nothing but recognise the training months;
 # they cannot carry over to a new season, so the models do not get them.
 SEASON_COLS = {"month", "dayofweek", "doy_sin", "doy_cos"}
+ENGINEERED = ("_lag24", "_d1", "_d3", "_d6", "_ma", "_std24", "_sum")      # the LSTM reads the raw history itself
 
 
 def model_features(df):
     return [c for c in feature_columns(df) if c not in SEASON_COLS]
 
 
+def lstm_inputs(feats):
+    return [c for c in feats if c != "hour" and not any(k in c for k in ENGINEERED)]
+
+
 def model_factories(feats):
     """name -> function(target) returning an unfitted model."""
+    lstm = LSTMModel(lstm_inputs(feats))                 # one network shared by all targets
     return {
         "ridge": lambda t: SkModel("ridge", t, feats),
         "ridge_delta": lambda t: SkModel("ridge", t, feats, delta=True),
         "random_forest": lambda t: SkModel("random_forest", t, feats),
         "random_forest_delta": lambda t: SkModel("random_forest", t, feats, delta=True, leaf=40),
         "sarimax": lambda t: SarimaxModel(t),
+        "lstm": lambda t: lstm.for_target(t),
     }
 
 
