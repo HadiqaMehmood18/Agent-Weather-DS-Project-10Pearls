@@ -128,3 +128,131 @@ class SarimaxModel:
             except Exception:
                 out.append(last)
         return clip(self.target, np.asarray(out, float))
+
+
+def make_windows(X, idx, seq_len):
+    """Stack the last `seq_len` rows that end at each origin in idx (shape: origins x seq_len x features).
+    Origins with less history than seq_len get no window; `ok` marks the origins that did."""
+    idx = np.asarray(idx)
+    ok = idx >= seq_len - 1
+    if not ok.any():
+        return np.empty((0, seq_len, X.shape[1]), np.float32), ok
+    return np.stack([X[i - seq_len + 1: i + 1] for i in idx[ok]]).astype(np.float32), ok
+
+
+class LSTMModel:
+    """Deep-learning family: ONE multi-output LSTM for all targets. It reads the last `seq_len` (48) hours of the
+    standardised input columns and predicts, for every target, the CHANGE over the next 24 h (standardised);
+    the current value is added back. Predicting changes lets the network cope with a new season (like the
+    forest with delta=True). Early stopping uses the last 15 % of the training origins."""
+    name = "lstm"
+
+    def __init__(self, in_cols, targets=None, seq_len=48, hidden=64, epochs=40, patience=6, seed=42):
+        self.in_cols, self.targets = list(in_cols), list(targets or C.TARGETS)
+        self.seq_len, self.hidden, self.epochs, self.patience, self.seed = seq_len, hidden, epochs, patience, seed
+        self.state, self._net = None, None            # state = network weights as plain numpy arrays
+
+    def __getstate__(self):                            # the torch module itself is never pickled
+        d = self.__dict__.copy()
+        d["_net"] = None
+        return d
+
+    def for_target(self, target):
+        return LSTMView(self, target)
+
+    def _scale(self, df):
+        X = df[self.in_cols].to_numpy(np.float32)
+        return np.nan_to_num((X - self.mu) / self.sd, nan=0.0).astype(np.float32)
+
+    def _change(self, df):
+        """Target minus the current value, for all targets (rows without a target give NaN)."""
+        return df[["y_" + t for t in self.targets]].to_numpy(np.float32) - df[self.targets].to_numpy(np.float32)
+
+    def _build(self):
+        import torch.nn as nn
+        n_in, hidden, n_out = len(self.in_cols), self.hidden, len(self.targets)
+
+        class Net(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.lstm = nn.LSTM(n_in, hidden, batch_first=True)
+                self.drop = nn.Dropout(0.1)
+                self.head = nn.Linear(hidden, n_out)
+
+            def forward(self, x):
+                out, _ = self.lstm(x)
+                return self.head(self.drop(out[:, -1]))
+        return Net()
+
+    def fit(self, df, idx):
+        import torch
+        torch.manual_seed(self.seed)
+        np.random.seed(self.seed)
+        idx = np.asarray(idx)
+        raw = df[self.in_cols].to_numpy(np.float32)
+        self.mu, self.sd = np.nanmean(raw[idx], 0), np.nanstd(raw[idx], 0) + 1e-6
+        change = self._change(df)
+        self.dmu, self.dsd = np.nanmean(change[idx], 0), np.nanstd(change[idx], 0) + 1e-6
+        X, Y = self._scale(df), (change - self.dmu) / self.dsd
+        cut = int(len(idx) * 0.85)
+        w_tr, ok_tr = make_windows(X, idx[:cut], self.seq_len)
+        w_es, ok_es = make_windows(X, idx[cut:], self.seq_len)
+        x_tr, y_tr = torch.tensor(w_tr), torch.tensor(Y[idx[:cut]][ok_tr])
+        x_es, y_es = torch.tensor(w_es), torch.tensor(Y[idx[cut:]][ok_es])
+        net = self._build()
+        opt = torch.optim.Adam(net.parameters(), lr=1e-3, weight_decay=1e-5)
+        loss_fn = torch.nn.MSELoss()
+        best, best_state, bad = np.inf, None, 0
+        for _ in range(self.epochs):
+            net.train()
+            order = torch.randperm(len(x_tr))
+            for b in range(0, len(x_tr), 64):
+                j = order[b:b + 64]
+                opt.zero_grad()
+                loss_fn(net(x_tr[j]), y_tr[j]).backward()
+                opt.step()
+            net.eval()
+            with torch.no_grad():
+                val_loss = loss_fn(net(x_es), y_es).item() if len(x_es) else 0.0
+            if len(x_es) == 0 or val_loss < best - 1e-4:
+                best, bad = val_loss, 0
+                best_state = {k: p.detach().cpu().numpy().copy() for k, p in net.state_dict().items()}
+            else:
+                bad += 1
+                if bad >= self.patience:
+                    break
+        self.state = best_state
+        return self
+
+    def predict(self, df, idx, target=None):
+        """Predicted values (levels) for all targets, or for one target; NaN for origins with < seq_len hours of history."""
+        import torch
+        if self._net is None:
+            self._net = self._build()
+            self._net.load_state_dict({k: torch.tensor(v) for k, v in self.state.items()})
+            self._net.eval()
+        idx = np.asarray(idx)
+        windows, ok = make_windows(self._scale(df), idx, self.seq_len)
+        out = np.full((len(idx), len(self.targets)), np.nan, np.float32)
+        if ok.any():
+            with torch.no_grad():
+                out[ok] = self._net(torch.tensor(windows)).numpy()
+        levels = out * self.dsd + self.dmu + df[self.targets].to_numpy(np.float32)[idx]
+        return levels if target is None else clip(target, levels[:, self.targets.index(target)])
+
+
+class LSTMView:
+    """One target of a shared LSTM, so the LSTM fits the same fit/predict interface as the other models.
+    The network is trained once, however many targets ask for it."""
+    name = "lstm"
+
+    def __init__(self, lstm, target):
+        self.lstm, self.target = lstm, target
+
+    def fit(self, df, idx):
+        if self.lstm.state is None:
+            self.lstm.fit(df, idx)
+        return self
+
+    def predict(self, df, idx):
+        return self.lstm.predict(df, idx, self.target)
